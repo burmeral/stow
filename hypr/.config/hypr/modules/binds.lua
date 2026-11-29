@@ -5,7 +5,7 @@
 
 -- Default modifiers
 local mainMod = "SUPER + "
-local subMod = "ALT + "
+local subMod = "CTRL + ALT + "
 local tertiaryMod = "CTRL + "
 local keyboardString = "1234567890"
 local keybindIndex = 1
