@@ -1,8 +1,8 @@
 {
   "comfy-line-numbers.nvim": { "branch": "main", "commit": "f139c94ceaa37c7c60cf4d1a63a8a8af1e7a78e7" },
   "lazy.nvim": { "branch": "main", "commit": "306a05526ada86a7b30af95c5cc81ffba93fef97" },
-  "nvim-treesitter": { "branch": "main", "commit": "52773f0d13a0c11d0c3ef33c14ab6ecc1c17148b" },
-  "org.nvim": { "branch": "main", "commit": "4bd32832fb01a5e32480bf5ec7a463d6316afa7c" },
+  "nvim-treesitter": { "branch": "main", "commit": "d3b72927d068ca6d30a7e2abf2eea660a14414a9" },
+  "org.nvim": { "branch": "main", "commit": "f99d70890498bde9cbe8a2c6d143058de7ecc7d6" },
   "snacks.nvim": { "branch": "main", "commit": "882c996cf28183f4d63640de0b4c02ec886d01f2" },
   "vim-suda": { "branch": "master", "commit": "c492741b4679b3cdd4d9e34138209784e061d916" }
 }

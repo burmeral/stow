@@ -4,19 +4,22 @@
 
 if Hostname == "sier" then
 
+    -- Screen shader flicker fix
+    hl.config({ debug = { damage_tracking = 0 } })
+
     hl.monitor({
 		output = "DP-2",
 		mode = "3440x1440@239.99Hz",
-		position = "1080x0",
-		scale = 1,
+		position = "1296x0",
+		scale = 0.8,
     })
 
     hl.monitor({
 		output = "DP-3",
 		mode = "1920x1080@60.00000",
-		position = "0x-282",
+		position = "0x-338",
         transform = 1,
-		scale = 1,
+		scale = 0.83,
     })
 
 	hl.workspace_rule({ workspace = "1", monitor = "DP-3" })
@@ -29,9 +32,9 @@ elseif Hostname == "koch" then
 
     hl.monitor({
 		output = "eDP-1",
-		mode = "1920x1200@60.00000",
-		position = "0x0",
-		scale = 1.0,
+        mode = "1920x1200@60.00000",
+        position = "0x0",
+        scale = 1.0,
     }) 
 
     hl.monitor({

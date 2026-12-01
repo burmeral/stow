@@ -82,6 +82,10 @@ local globalAppBinds = {
     -- Toggle between floating and tiled state
     { key = { "t" }, command = "floating_tile_toggle.py" },
 
+    -- Zoom-in & zoom-out
+    { mod = subMod, key = { "equal" }, command = "zoom.py in" },
+    { mod = subMod, key = { "minus" }, command = "zoom.py out" },
+
     -- Window travel
     { key = { "h" }, command = "navigate_windows.py left" },
     { key = { "j" }, command = "navigate_windows.py down" },

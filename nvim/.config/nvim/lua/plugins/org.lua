@@ -8,10 +8,26 @@ return {
 
     opts = {
       org_directory = "~/Org",
-      agenda_files = {
-        "~/Org/**/*.org",
+
+      agenda_files = { "~/Org/**/*.org", },
+
+      default_notes_file = "~/Org/refile.org",
+
+      todo_keywords = { "TODO(t) NEXT(n) | DONE(d!) CANCELLED(c@)" },
+
+      ui = {
+         bullets = { "○", "◉", "▪", "⁃" },      
+         checkboxes = { " ", "▪", "✓" },       
+         hide_emphasis_markers = false,
+         indent_mode = true,                  
       },
-      -- default_notes_file = "~/Org/Templates/refile.org",
+
+      extensions = {
+          present = true,
+          roam = { directory = "~/Org/roam", },
+          journal = { directory = "~/Org/journal", },
+      },
+
     },
   },
 }   
