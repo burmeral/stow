@@ -40,7 +40,7 @@ hl.window_rule({
     name         = "kitty-drop",
     match        = { class = "kitty", title = "drop" }, 
     float        = true,
-    size         = {742, 613}, 
+    size         = {412, 339}, 
     move         = {"cursor_x-(window_w*0.5)", "cursor_y-(window_h*0.5)"},
 })
 
@@ -65,16 +65,28 @@ hl.window_rule({
 })
 
 hl.window_rule({ 
-    name         = "zen-border-rounding",
+    name         = "zen-border",
     match        = { class = "zen-beta" }, 
-    rounding     = 20,
+    rounding     = 11,
 })
 
 hl.window_rule({ 
-    name         = "firefox-border-rounding",
-    match        = { class = "firefox" }, 
-    rounding     = 20,
+    name         = "spotify-border",
+    match        = { class = "Spotify" }, 
+    rounding     = 11,
 })
+
+hl.window_rule({ 
+    name         = "proton-border",
+    match        = { class = "proton.vpn.app.gtk" }, 
+    rounding     = 11,
+})
+
+-- hl.window_rule({ 
+--     name         = "firefox-border-rounding",
+--     match        = { class = "firefox" }, 
+--     rounding     = 20,
+-- })
 
 hl.window_rule({ 
     name         = "pip",

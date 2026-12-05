@@ -1,0 +1,13 @@
+{
+  "1": [
+    {
+      "label": "Pictures",
+      "x": 4,
+      "y": 4,
+      "w": 5,
+      "h": 5,
+      "icon": "~/.config/infinite/icons/folder.png",
+      "open": "~/Pictures"
+    },
+  ],
+}

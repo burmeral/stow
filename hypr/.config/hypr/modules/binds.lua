@@ -23,7 +23,6 @@ end
 local globalAppBinds = {
 
     -- Close windows
-    { key = { "BACKSPACE" }, dispatch = hl.dsp.window.close() },
     { key = { "q" }, dispatch = hl.dsp.window.close() },
 
     -- Open windows
@@ -63,9 +62,9 @@ local globalAppBinds = {
 
     -- Handle windows
     { key = { "i" }, dispatch = hl.dsp.window.fullscreen({ action = "toggle" }) },
-    { key = { "o" }, dispatch = hl.dsp.window.float({ action = "toggle" }) },
+    { key = { "t" }, dispatch = hl.dsp.window.float({ action = "toggle" }) },
     { key = { "p" }, dispatch = hl.dsp.window.pin({ action = "toggle" }) },
-    { key = { "g" }, dispatch = hl.dsp.layout("togglesplit") },
+    -- { key = { "g" }, dispatch = hl.dsp.layout("togglesplit") },
 
 	-- Drag windows 
 	{ key = { "mouse:272" }, dispatch = hl.dsp.window.drag(), opts = { mouse = true } },
@@ -76,41 +75,6 @@ local globalAppBinds = {
     { mod = subMod, key = { "l" }, dispatch = hl.dsp.focus({ workspace = "+1" }) },
     { mod = subMod, key = { "SHIFT + h" }, dispatch = hl.dsp.window.move({ workspace = "-1" }) },
     { mod = subMod, key = { "SHIFT + l" }, dispatch = hl.dsp.window.move({ workspace = "+1" }) },
-
-    -- Infinite desktop nav
-
-    -- Toggle between floating and tiled state
-    { key = { "t" }, command = "floating_tile_toggle.py" },
-
-    -- Zoom-in & zoom-out
-    { mod = subMod, key = { "equal" }, command = "zoom.py in" },
-    { mod = subMod, key = { "minus" }, command = "zoom.py out" },
-
-    -- Window travel
-    { key = { "h" }, command = "navigate_windows.py left" },
-    { key = { "j" }, command = "navigate_windows.py down" },
-    { key = { "k" }, command = "navigate_windows.py up" },
-    { key = { "l" }, command = "navigate_windows.py right" },
-    { key = { "g" }, command = "navigate_windows.py center" },
-
-    -- Window travel + auto homing
-    -- { key = { "h" }, command = "navigate_windows.py left  && navigate_windows.py center" },
-    -- { key = { "j" }, command = "navigate_windows.py down && navigate_windows.py center" },
-    -- { key = { "k" }, command = "navigate_windows.py up && navigate_windows.py center" },
-    -- { key = { "l" }, command = "navigate_windows.py right && navigate_windows.py center" },
-
-    -- Move tiled windows
-    { mod = subMod, key = { "SUPER + h" }, command = "move_window_tiled.py left" },
-    { mod = subMod, key = { "SUPER + j" }, command = "move_window_tiled.py down" },
-    { mod = subMod, key = { "SUPER + k" }, command = "move_window_tiled.py up" },
-    { mod = subMod, key = { "SUPER + l" }, command = "move_window_tiled.py right" },
-
-    -- Move floating windows
-    { mod = subMod, key = { "SUPER + h" }, command = "move_window.py left", opts = { repeating = true } },
-    { mod = subMod, key = { "SUPER + j" }, command = "move_window.py down", opts = { repeating = true } },
-    { mod = subMod, key = { "SUPER + k" }, command = "move_window.py up", opts = { repeating = true } },
-    { mod = subMod, key = { "SUPER + l" }, command = "move_window.py right", opts = { repeating = true } },
-
 
     -- Laptop binds 
     { mod = "", key = { "XF86AudioRaiseVolume" }, command = "wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+", opts = { locked = true, repeating = true } },
@@ -213,34 +177,9 @@ hl.env("XCURSOR_THEME", "macOS")
 hl.env("HYPRCURSOR_THEME", "macOS")
 
 -- Trackpad gestures
-hl.gesture({ fingers = 2, direction = "pinchout", mods = "SUPER", action = "resize" })
+hl.gesture({ fingers = 3, direction = "pinchout", mods = "SUPER", action = "resize" })
 hl.gesture({ fingers = 3, direction = "swipe", mods = "SUPER", action = "move" })
 hl.gesture({ fingers = 4, direction = "horizontal", action = "workspace" })
-
--- Panning gesture
-hl.gesture({
-    fingers = 3,
-    direction = "swipe",
-    action = {
-        update = function(info)
-            local dx = -math.floor(info.delta.x * 3)
-            local dy = -math.floor(info.delta.y * 3)
-            if dx == 0 and dy == 0 then return end
-            local ws = hl.get_active_workspace()
-            local clients = hl.get_workspace_windows(ws)
-            for _, w in ipairs(clients) do
-                if w.floating then
-                    hl.dispatch(hl.dsp.window.move({
-                        x = w.at.x + dx,
-                        y = w.at.y + dy,
-                        window = "address:" .. w.address,
-                    }))
-                end
-            end
-        end,
-    }
-})
-
 
 -- Keybind glue
 for _, bind in ipairs(globalAppBinds) do

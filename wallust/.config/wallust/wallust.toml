@@ -78,10 +78,14 @@ target = "~/.config/bookokrat/generated-theme.yaml"
 template = "zathura/colors"
 target = "~/.config/zathura/colors"
 
+[templates.grid]
+template = 'grid/infinite-grid.conf'
+target = '~/.cache/wallust/infinite-grid.conf'
+
 [hooks]
 
 # Run commands when wallust is invoked. Useful to avoid scripting.
 
 # wallpaper = """awww img "$(find ~/Assets/Homescreen/current -iregex '.*.\\(jpg\\|jpeg\\|png\\|gif\\)' -type f | shuf -n 1)" """
 
-bookokrat = "~/.config/wallust/scripts/bookokrat.sh"
+# bookokrat = "~/.config/wallust/scripts/bookokrat.sh"
