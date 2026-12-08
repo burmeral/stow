@@ -1,0 +1,4 @@
+module Shell.UI
+
+Squircle 1.0 Squircle.qml
+singleton Theme 1.0 Theme.qml

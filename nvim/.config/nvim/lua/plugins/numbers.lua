@@ -1,4 +1,4 @@
--- ~/.config/nvim/lua/plugins/org.lua
+-- ~/.config/nvim/lua/plugins/numbers.lua
 
 return {
   'burmeral/comfy-line-numbers.nvim',

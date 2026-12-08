@@ -1,8 +1,12 @@
 {
   "comfy-line-numbers.nvim": { "branch": "main", "commit": "f139c94ceaa37c7c60cf4d1a63a8a8af1e7a78e7" },
+  "fyler.nvim": { "branch": "main", "commit": "87f817cba80970bea5f75c6af119b8ecd748d4f2" },
+  "fzf-lua": { "branch": "main", "commit": "ab9617d6f61075aec53d648416d61aa9c0b1f8cf" },
   "lazy.nvim": { "branch": "main", "commit": "306a05526ada86a7b30af95c5cc81ffba93fef97" },
+  "mini.icons": { "branch": "main", "commit": "5d58117d176c133f4cb5585ec8cb3450881c89a0" },
+  "mini.nvim": { "branch": "main", "commit": "040748f045a874174257a79a5cb3ac3e4d74e3bf" },
   "nvim-treesitter": { "branch": "main", "commit": "d3b72927d068ca6d30a7e2abf2eea660a14414a9" },
+  "oil.nvim": { "branch": "master", "commit": "b01b38ee78db96404c139f6c8f50a44be55fe66e" },
   "org.nvim": { "branch": "main", "commit": "f99d70890498bde9cbe8a2c6d143058de7ecc7d6" },
-  "snacks.nvim": { "branch": "main", "commit": "882c996cf28183f4d63640de0b4c02ec886d01f2" },
   "vim-suda": { "branch": "master", "commit": "c492741b4679b3cdd4d9e34138209784e061d916" }
 }

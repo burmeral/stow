@@ -1,0 +1,5 @@
+module Shell.Infinite
+
+CoordHud 1.0 CoordHud.qml
+InfiniteGrid 1.0 InfiniteGrid.qml
+InfiniteShortcut 1.0 InfiniteShortcut.qml

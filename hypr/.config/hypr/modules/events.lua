@@ -6,8 +6,10 @@
 
 hl.on("hyprland.start", function () 
   hl.exec_cmd("awww-daemon")
-  hl.exec_cmd("qs -c shell -n -d")
-  end)
+  hl.exec_cmd("qs -c home -n -d")
+  hl.exec_cmd("fcitx5")
+  hl.exec_cmd("protonvpn-app")
+end)
 
 -- See https://wiki.hypr.land/Configuring/Advanced-and-Cool/Permissions/
 

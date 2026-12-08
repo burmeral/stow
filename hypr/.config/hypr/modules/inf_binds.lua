@@ -49,8 +49,12 @@ local infBinds = {
     { mod = subMod, key = { "bracketleft" },  command = 'notify-send -t 1500 "grid" "$(' .. grid .. 'prev)"' },
 
     -- Pins
-    { key = { "comma" }, dispatch = function() RI.pin_go() end },
-    { mod = mainMod .. "SHIFT + ", key = { "comma" }, dispatch = function() RI.pin_set() end }, 
+    { key = { "period" }, dispatch = function() RI.pin_go() end },
+    { mod = mainMod .. "SHIFT + ", key = { "period" }, dispatch = function() RI.pin_set() end }, 
+
+    -- Home
+    { key = { "comma" }, dispatch = function() RI.home_go() end },
+    { mod = mainMod .. "SHIFT + ", key = { "comma" }, dispatch = function() RI.home_set() end },
 
 }
 
@@ -59,6 +63,7 @@ local infBinds = {
 
 for key, dir in pairs(directions) do
     table.insert(infBinds, {
+        mod = mainMod .. "CTRL + ",
         key = { key },
         dispatch = function()
             if RI.on then
@@ -81,7 +86,6 @@ for key, dir in pairs(directions) do
     })
 
     table.insert(infBinds, {
-        mod = mainMod .. "CTRL + ",
         key = { key },
         dispatch = function() RI.focus_dir(dir) end,
     })

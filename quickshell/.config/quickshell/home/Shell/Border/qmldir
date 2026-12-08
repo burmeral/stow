@@ -1,0 +1,4 @@
+module Shell.Border
+
+Frame 1.0 Frame.qml
+FrameShape 1.0 FrameShape.qml

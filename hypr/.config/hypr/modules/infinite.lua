@@ -16,7 +16,7 @@
 --   Always (on or off): hold SUPER + ALT and 3-finger swipe move the floating windows of the workspace.
 
 local RI = {}
- 
+
 local RUN = (os.getenv("XDG_RUNTIME_DIR") or "/tmp") .. "/hypr-infinite"
 pcall(os.execute, "mkdir -p '" .. RUN .. "'")
 local STATE  = RUN .. "/state"
@@ -26,11 +26,12 @@ local VIEW   = RUN .. "/view"      -- for the Quickshell grid / shortcuts overla
 local STATEDIR = (os.getenv("XDG_STATE_HOME") or ((os.getenv("HOME") or "") .. "/.local/state")) .. "/hypr-infinite"
 pcall(os.execute, "mkdir -p '" .. STATEDIR .. "'")
 local PINS = STATEDIR .. "/pins"
- 
+local HOMES = STATEDIR .. "/homes"
+
 local CAN_POLL = type(hl.is_key_down) == "function" and type(hl.timer) == "function"
 local CAN_WARP = CAN_POLL and type(hl.dsp) == "table" and type(hl.dsp.cursor) == "table"
     and type(hl.dsp.cursor.move) == "function"
- 
+
 -- ---------------------------------------------------------------- options
 RI.cfg = {
     step = 0.12,            -- zoom per notch (x1.12)
@@ -51,6 +52,7 @@ RI.cfg = {
     nudge = 20,             -- px per press for RI.nudge (keyboard move of a floating window)
     focus_warp = true,      -- RI.focus_dir also moves the pointer onto the window it focuses
     autostart = true,       -- turn Infinite Desktop on by itself once per login (a reload, or your own off, is respected)
+    home_reset_zoom = false,-- going home also goes back to 100 % zoom (false: keep the zoom you have)
     -- After a pan (or zoom) the view settles by up to half a grid cell so the dots always sit at the same places
     -- on the screen. That keeps the grid looking the same on every workspace instead of drifting by odd pixels.
     snap_pan = true,        -- settle after a pan
@@ -61,7 +63,7 @@ RI.cfg = {
     -- or { speed = 3, bezier = "quick" }
     anim = { speed = 4.79, spring = "snappy" },
 }
- 
+
 RI.keys = {
     key_toggle = "SUPER + F",
     mod_hold = "SUPER + ALT",        -- hold + move pointer = pan; + arrows = pan; + 0 = back to 100 %
@@ -71,7 +73,7 @@ RI.keys = {
     zoom_out = "CTRL + ALT + minus",
 }
 -- key_toggle / zoom_in / zoom_out: set to false to skip them here and bind RI.toggle / RI.zoom yourself
- 
+
 -- ---------------------------------------------------------------- state
 RI.on = false
 RI.ws = nil
@@ -81,34 +83,36 @@ RI.tiled = {}      -- address -> true: it was tiled before, tile it again when t
 RI.layouts = {}    -- workspace key -> remembered canvas
 RI.frames = {}     -- workspace id -> { z, ox, oy }: the view of every workspace you are not on right now
 RI.pins = {}       -- workspace id -> { cx, cy, z }: the "home" view (canvas point in the middle, and zoom)
-RI.back = nil      -- the view you left when you jumped to a pin
+RI.back = nil      -- the view you left when you jumped to a pin or home
+RI.homes = {}      -- workspace id -> { cx, cy }: HOME, the fixed point (canvas px, always a dot) everything is measured from
 RI.last, RI.prev = nil, nil
- 
+
 local liveMove = false
 local poll = { last = nil, held = false, ax = 0, ay = 0, idle = 0 }
 local TICK_IDLE, TICK_FAST = 16, 4
 local TIMER = nil
 local bind_keys, unbind_keys
 local lattice_fix   -- defined with the grid code below: dx, dy -> dx, dy that lands the view on the dot lattice
+local home_of       -- defined with the grid code below: workspace id -> { cx, cy } (its home, canvas px)
 local KEYS = {}
 local toggle_key = nil
 local started = false
- 
+
 -- ---------------------------------------------------------------- helpers
 local function run(d)
     if d then pcall(hl.dispatch, d) end
 end
- 
+
 local function shared()
     return RI.cfg.screens_all ~= false
 end
- 
+
 local function sel(w)
     local a = tostring(w.address or "")
     if a:sub(1, 2) ~= "0x" then a = "0x" .. a end
     return "address:" .. a
 end
- 
+
 -- a kill or a full disk mid-write must not leave a truncated file
 local function write_atomic(path, text)
     local f = io.open(path .. ".tmp", "w")
@@ -117,23 +121,28 @@ local function write_atomic(path, text)
     f:close()
     os.rename(path .. ".tmp", path)
 end
- 
+
 local function active_ws()
     local ok, ws = pcall(hl.get_active_workspace)
     return ok and ws and ws.id or nil
 end
- 
+
 local function publish(held)
     if not RI.cfg.publish_view then return end
     -- ws = the workspace this view belongs to (Quickshell draws that workspace's shortcuts with it)
     local ws = RI.on and RI.ws or active_ws() or 0
+    local hx, hy = 0, 0
+    if home_of then
+        local h = home_of(ws)
+        if h then hx, hy = h.cx, h.cy end
+    end
     -- live = windows are following the pointer directly (their animation is off): the overlay must follow just as
     -- directly. Otherwise windows glide on Hyprland's spring and the overlay glides on the same kind of spring.
-    write_atomic(VIEW, string.format("on=%d\nhold=%d\nlive=%d\nws=%s\nz=%.5f\nox=%.2f\noy=%.2f\ngrid=%d\n",
-        RI.on and 1 or 0, held and 1 or 0, (held or liveMove) and 1 or 0, tostring(ws), RI.z, RI.ox, RI.oy,
+    write_atomic(VIEW, string.format("on=%d\nhold=%d\nlive=%d\nws=%s\nhome=%.2f,%.2f\nz=%.5f\nox=%.2f\noy=%.2f\ngrid=%d\n",
+        RI.on and 1 or 0, held and 1 or 0, (held or liveMove) and 1 or 0, tostring(ws), hx, hy, RI.z, RI.ox, RI.oy,
         tonumber(RI.cfg.grid) or 0))
 end
- 
+
 local function save()
     local s = string.format("on=%d\nws=%s\nz=%.5f\nox=%.2f\noy=%.2f\nsig=%s\n", RI.on and 1 or 0,
         shared() and "all" or tostring(RI.ws or ""), RI.z, RI.ox, RI.oy,
@@ -143,7 +152,7 @@ local function save()
     write_atomic(STATE, s)
     publish(false)
 end
- 
+
 -- app pop-ups that are not windows of the canvas (Steam toasts and the like) stay where the app put them
 local OVERLAY_TITLE = { "^notificationtoasts_" }
 local function overlay(w)
@@ -153,12 +162,12 @@ local function overlay(w)
     end
     return false
 end
- 
+
 local function each_window(fn)
     local ok, list = pcall(hl.get_windows)
     if ok and type(list) == "table" then for _, w in ipairs(list) do fn(w) end end
 end
- 
+
 -- the workspace a monitor is showing. Hyprland 0.56+ hands a monitor as an object that may not carry its active
 -- workspace as a field (it is not in the documented attributes), so ask Hyprland for it: hl.get_active_workspace(monitor)
 local function monitor_ws(m, cache)
@@ -176,7 +185,7 @@ local function monitor_ws(m, cache)
     if cache then cache[key] = id or false end
     return id
 end
- 
+
 -- is this window on the workspace its monitor is showing?
 local function shown(w, wsid, cache)
     local m = w.monitor
@@ -185,7 +194,7 @@ local function shown(w, wsid, cache)
     if id == nil then return true end
     return tonumber(id) == tonumber(wsid)
 end
- 
+
 local function wins()
     local out = {}
     local ok, list = pcall(hl.get_windows)
@@ -201,7 +210,7 @@ local function wins()
     end
     return out
 end
- 
+
 -- where a window is on the canvas. Its place always comes from where it is on the screen now, so a window you
 -- moved yourself never jumps back; its size is kept
 local function canvas(w)
@@ -224,7 +233,7 @@ local function canvas(w)
     end
     return s
 end
- 
+
 local function place(w, s, resize)
     s.fz, s.fox, s.foy = RI.z, RI.ox, RI.oy
     s.tx, s.ty = math.floor(RI.ox + s.x * RI.z + 0.5), math.floor(RI.oy + s.y * RI.z + 0.5)
@@ -234,7 +243,7 @@ local function place(w, s, resize)
     end
     run(hl.dsp.window.move({ x = s.tx, y = s.ty, window = sel(w) }))
 end
- 
+
 -- the usable part of a monitor in screen pixels (logical, without the bar)
 local function screen_box(m)
     if not (m and m.width) then return nil end
@@ -248,7 +257,7 @@ local function screen_box(m)
     local bb = (tonumber(m.y) or 0) + H - (tonumber(r.bottom) or 0)
     return l, t, rr, bb
 end
- 
+
 -- a place that would land outside its screen is brought back on it (turning off). `used` packs several
 -- off-screen windows side by side instead of piling them on one corner.
 local function visible_place(w, s, used)
@@ -294,11 +303,11 @@ local function visible_place(w, s, used)
     end
     return s
 end
- 
+
 local function here()
     return RI.on and (shared() or active_ws() == RI.ws)
 end
- 
+
 -- ---------------------------------------------------------------- zoom
 function RI.zoom_to(nz, cx, cy)
     if not here() then return end
@@ -321,13 +330,13 @@ function RI.zoom_to(nz, cx, cy)
     for _, w in ipairs(list) do place(w, RI.world[w.address], true) end
     save()
 end
- 
+
 -- dir > 0: closer (bigger), dir < 0: farther away (smaller)
 function RI.zoom(dir)
     local f = 1 + RI.cfg.step
     RI.zoom_to(dir > 0 and RI.z * f or RI.z / f)
 end
- 
+
 -- ---------------------------------------------------------------- pan
 -- while the canvas is dragged live, Hyprland's own windowsMove animation would chase each 4-16 ms target and lag
 -- behind it. It is turned off for the pan and put back afterwards
@@ -337,7 +346,7 @@ local function live_anim(on)
     if a.spring then t.spring = a.spring else t.bezier = a.bezier or "quick" end
     pcall(hl.animation, t)
 end
- 
+
 function RI.pan(dx, dy, live)
     if not here() then return end
     if not live and RI.cfg.snap_pan and lattice_fix then dx, dy = lattice_fix(dx, dy) end
@@ -347,7 +356,7 @@ function RI.pan(dx, dy, live)
     for _, w in ipairs(list) do place(w, RI.world[w.address], false) end
     if live then publish(true) else save() end
 end
- 
+
 function RI.save()
     local wasLive = liveMove
     if liveMove then liveMove = false; live_anim(false) end
@@ -358,7 +367,7 @@ function RI.save()
         if math.abs(dx) + math.abs(dy) >= 0.5 then RI.pan(dx, dy) end
     end
 end
- 
+
 -- the floating windows of the workspace you are on (for panning while Infinite Desktop is off)
 local function floats_here()
     local out, ws = {}, active_ws()
@@ -372,7 +381,7 @@ local function floats_here()
     end
     return out
 end
- 
+
 local function nudge(list, dx, dy, skip)
     for _, w in ipairs(list) do
         if w.address ~= skip then
@@ -380,7 +389,7 @@ local function nudge(list, dx, dy, skip)
         end
     end
 end
- 
+
 -- live pan used by the pointer timer and the touchpad swipe: the canvas, or with it off the floating windows here
 function RI.slide(dx, dy)
     poll.idle = 0
@@ -391,7 +400,7 @@ function RI.slide(dx, dy)
         nudge(floats_here(), dx, dy)
     end
 end
- 
+
 -- ---------------------------------------------------------------- the pointer without the input group
 local MODS = {
     SUPER = "SUPER", WIN = "SUPER", LOGO = "SUPER", META = "SUPER", MOD4 = "SUPER",
@@ -402,7 +411,7 @@ local SYMS = {
     CTRL = { "Control_L", "Control_R" }, SHIFT = { "Shift_L", "Shift_R" },
 }
 local HOLD, HOLD_SET = nil, {}
- 
+
 local function hold_parse()
     HOLD, HOLD_SET = nil, {}
     if not CAN_POLL then return end
@@ -415,7 +424,7 @@ local function hold_parse()
     end
     if #out > 0 then HOLD = out end
 end
- 
+
 local function key_down(name)
     for _, s in ipairs(SYMS[name]) do
         local ok, down = pcall(hl.is_key_down, s)
@@ -423,7 +432,7 @@ local function key_down(name)
     end
     return false
 end
- 
+
 -- exactly the hold keys (SHIFT may come along)
 local function hold_down()
     if not HOLD then return false end
@@ -440,7 +449,7 @@ local function hold_down()
     end
     return true
 end
- 
+
 -- the pointer stops at the edge of the screen. 24 px inside it is put back, so the canvas goes on
 local BAND = 24
 local function warp_target(p, dx, dy)
@@ -461,17 +470,17 @@ local function warp_target(p, dx, dy)
     if x ~= p.x or y ~= p.y then return x, y end
     return nil
 end
- 
+
 local function tick_rate(ms)
     if TIMER then pcall(TIMER.set_timeout, TIMER, ms) end
 end
- 
+
 local function cursor_pos()
     local ok, p = pcall(hl.get_cursor_pos)
     if ok and type(p) == "table" and p.x and p.y then return { x = p.x, y = p.y } end
     return nil
 end
- 
+
 -- EXPERIMENTAL edge push: SUPER held, cursor inside the floating active window and at the screen edge: the
 -- canvas moves away so the dragged window can keep going. (The old python read raw mouse input for this.)
 local function edge_tick()
@@ -497,7 +506,7 @@ local function edge_tick()
     if not liveMove then liveMove = true; live_anim(true) end
     RI.edge_push(dx, dy)
 end
- 
+
 local function tick()
     local down = hold_down()
     if down ~= poll.held then
@@ -526,7 +535,7 @@ local function tick()
         edge_tick()
         return
     end
- 
+
     local p = cursor_pos()
     if not p then return end
     if not poll.last then poll.last = p; return end
@@ -539,7 +548,7 @@ local function tick()
         run(hl.dsp.cursor.move({ x = wx, y = wy }))
         poll.last = { x = wx, y = wy }      -- the jump itself is not movement
     end
- 
+
     local sign = RI.cfg.invert and -1 or 1
     local ix = poll.ax >= 0 and math.floor(poll.ax) or math.ceil(poll.ax)
     local iy = poll.ay >= 0 and math.floor(poll.ay) or math.ceil(poll.ay)
@@ -549,7 +558,7 @@ local function tick()
     poll.ax, poll.ay = poll.ax + (ix - cx), poll.ay + (iy - cy)
     if cx ~= 0 or cy ~= 0 then RI.slide(cx * sign, cy * sign) end
 end
- 
+
 -- ---------------------------------------------------------------- go to a window / new windows
 local function middle()
     local c = hl.get_cursor_pos()
@@ -562,7 +571,7 @@ local function middle()
     local l, t, rr, b = tonumber(r.left) or 0, tonumber(r.top) or 0, tonumber(r.right) or 0, tonumber(r.bottom) or 0
     return (m.x or 0) + l + (W - l - rr) / 2, (m.y or 0) + t + (H - t - b) / 2, W - l - rr, H - t - b
 end
- 
+
 -- on every screen: move the canvas only as far as the new window needs to be in sight of its own screen
 local function reveal(s, m)
     if not (s and m) then return end
@@ -580,7 +589,7 @@ local function reveal(s, m)
     if y < t then dy = t - y elseif y2 > b then dy = b - y2 end
     if dx ~= 0 or dy ~= 0 then RI.pan(math.floor(dx + 0.5), math.floor(dy + 0.5)) end
 end
- 
+
 -- glide the canvas so that this canvas point is in the middle of the screen
 local function center_on(cx, cy, list)
     local mx, my = middle()
@@ -592,18 +601,18 @@ local function center_on(cx, cy, list)
         if s then place(w, s, false) end
     end
 end
- 
+
 local function focus(w)
     run(hl.dsp.focus({ window = sel(w) }))
 end
- 
+
 local function overlaps(a, list, skip)
     for addr, b in pairs(list) do
         if addr ~= skip and a.x < b.x + b.w and b.x < a.x + a.w and a.y < b.y + b.h and b.y < a.y + a.h then return true end
     end
     return false
 end
- 
+
 -- a free place on the canvas next to the window you were in (right, then below, then left, then above)
 local function room(from, w, h)
     local gap = 40
@@ -625,7 +634,7 @@ local function room(from, w, h)
     end
     return from.x + from.w + gap, from.y
 end
- 
+
 -- the nearest window in a direction, brought to the middle
 function RI.go(dir)
     if not here() then return end
@@ -657,16 +666,18 @@ function RI.go(dir)
     RI.pan(math.floor(mx - (best.at.x + best.size.x / 2) + 0.5), math.floor(my - (best.at.y + best.size.y / 2) + 0.5))
     focus(best)
 end
- 
+
 -- bring the active window to the middle of the screen (the old "navigate_windows.py center")
-function RI.home()
+function RI.center_window()
     if not here() then return end
     local a = hl.get_active_window()
     if not (a and a.at and a.size) then return end
     local mx, my = middle()
     RI.pan(math.floor(mx - (a.at.x + a.size.x / 2) + 0.5), math.floor(my - (a.at.y + a.size.y / 2) + 0.5))
 end
- 
+
+RI.home = RI.center_window   -- the old name, kept so a bind that still says RI.home() keeps working (home is a point now: RI.home_go)
+
 -- Focus the nearest window in a direction WITHOUT panning: only windows of this workspace that are on the screen
 -- right now. The pointer follows onto it (focus_warp), because with follow_mouse the focus would otherwise go
 -- back to the window under the pointer the moment you touch the mouse.
@@ -709,7 +720,7 @@ function RI.focus_dir(dir)
     end
     return true
 end
- 
+
 -- a window that opened on the canvas: float it, give it its own room next to the last one, glide there
 function RI.opened(w)
     if not RI.on then return end
@@ -754,7 +765,7 @@ function RI.opened(w)
     RI.last = w.address
     save()
 end
- 
+
 -- dragging a window against the edge of the screen: the other windows move away, so it can go on
 function RI.edge_push(dx, dy)
     local a = hl.get_active_window()
@@ -784,7 +795,7 @@ function RI.edge_push(dx, dy)
     local s = RI.world[a.address]
     if s then s.x, s.y = (a.at.x - RI.ox) / RI.z, (a.at.y - RI.oy) / RI.z; s.tx = nil end
 end
- 
+
 -- move the active FLOATING window a step; at the screen edge the canvas moves the other way (old move_window.py).
 -- Returns false when the window is not floating, so the caller can fall back to a normal tiled move.
 function RI.nudge(dir, step)
@@ -819,12 +830,12 @@ function RI.nudge(dir, step)
     end
     return true
 end
- 
+
 -- ---------------------------------------------------------------- grid snapping
 -- Quickshell (InfiniteGrid.qml) publishes one line per monitor: "<name> <step in canvas px>". The step is worked
 -- out there from millimetres, so mm -> px is decided in exactly one place: the dots and the snap cannot disagree.
 local GRID = RUN .. "/grid"
- 
+
 local function grid_step(m)
     local f = io.open(GRID, "r")
     if f then
@@ -839,7 +850,7 @@ local function grid_step(m)
     local fb = tonumber(RI.cfg.grid) or 0
     return fb > 0 and fb or nil
 end
- 
+
 -- Put a floating window on the grid: its size is rounded to the nearest step and its corners land on dot centres.
 -- Works on the canvas coordinates, so it is correct at any zoom and with Infinite Desktop on or off
 -- (off = zoom 1, origin 0,0, the same numbers Quickshell draws from).
@@ -864,7 +875,7 @@ function RI.snap(w)
     end
     return true
 end
- 
+
 -- How far the view has to move so the dots land on the same screen places every time. The dots are drawn at
 -- offset + n * step * zoom; this makes (offset - the monitor's corner) a whole number of those steps.
 -- No grid published (hidden, or Quickshell not running) = nothing to settle onto = no change.
@@ -885,10 +896,49 @@ lattice_fix = function(dx, dy)
     local nx, ny = math.floor(tx / sp + 0.5) * sp, math.floor(ty / sp + 0.5) * sp
     return dx + (nx - tx), dy + (ny - ty)
 end
- 
+
+-- HOME: the fixed point of a workspace that everything is measured from (the coordinate display, shortcut places).
+-- It starts as the dot nearest the middle of the screen and stays there. It is only remembered once the grid is
+-- being published, so it is always a real dot, never a guess made before Quickshell was up.
+local function write_homes()
+    local out = {}
+    for ws, h in pairs(RI.homes) do
+        out[#out + 1] = string.format("home|%s|%.4f|%.4f\n", tostring(ws), h.cx, h.cy)
+    end
+    write_atomic(HOMES, table.concat(out))
+end
+
+local function read_homes()
+    local f = io.open(HOMES, "r")
+    if not f then return end
+    for line in f:lines() do
+        local t, ws, cx, cy = line:match("^(%a+)|([^|]+)|([^|]+)|([^|]+)$")
+        if t == "home" and tonumber(cx) and tonumber(cy) then
+            RI.homes[tonumber(ws) or ws] = { cx = tonumber(cx), cy = tonumber(cy) }
+        end
+    end
+    f:close()
+end
+
+home_of = function(ws)
+    if type(ws) ~= "number" or ws <= 0 then return nil end
+    local h = RI.homes[ws]
+    if h then return h end
+    local m = hl.get_active_monitor()
+    local sc = tonumber(m and m.scale) or 1
+    if sc <= 0 then sc = 1 end
+    local cx = (tonumber(m and m.x) or 0) + (tonumber(m and m.width) or 1920) / sc / 2
+    local cy = (tonumber(m and m.y) or 0) + (tonumber(m and m.height) or 1080) / sc / 2
+    local p = grid_step(m)
+    if p then cx, cy = math.floor(cx / p + 0.5) * p, math.floor(cy / p + 0.5) * p end
+    h = { cx = cx, cy = cy }
+    if p and RI.on then RI.homes[ws] = h; write_homes() end
+    return h
+end
+
 -- ---------------------------------------------------------------- keys
 local function k(mod, key) return mod .. " + " .. key end
- 
+
 bind_keys = function()
     local p = function() return RI.cfg.pan end
     local K = RI.keys
@@ -922,7 +972,7 @@ bind_keys = function()
         pcall(hl.bind, K.zoom_out, function() RI.zoom(-1) end, { repeating = true })
     end
 end
- 
+
 unbind_keys = function()
     for _, key in ipairs(KEYS) do pcall(hl.unbind, key) end
     pcall(hl.unbind, "SUPER + mouse_down")
@@ -932,14 +982,14 @@ unbind_keys = function()
         pcall(hl.bind, "SUPER + mouse_up", hl.dsp.focus({ workspace = "e-1" }))
     end
 end
- 
+
 local function bind_toggle()
     if toggle_key then pcall(hl.unbind, toggle_key); toggle_key = nil end
     if not RI.keys.key_toggle then return end
     toggle_key = RI.keys.key_toggle
     pcall(hl.bind, toggle_key, function() RI.toggle() end)
 end
- 
+
 -- touchpad: a swipe pans the canvas (or the floating windows of the workspace while it is off)
 local function bind_gesture()
     local n = tonumber(RI.cfg.gesture_fingers) or 0
@@ -958,12 +1008,12 @@ local function bind_gesture()
         },
     })
 end
- 
+
 -- ---------------------------------------------------------------- remembered canvases
 local function clean(t)
     return (tostring(t or ""):gsub("[|\n]", " "))
 end
- 
+
 local function write_layouts()
     local out = {}
     for ws, l in pairs(RI.layouts) do
@@ -974,7 +1024,7 @@ local function write_layouts()
     end
     write_atomic(LAYOUT, table.concat(out))
 end
- 
+
 local function read_layouts()
     local f = io.open(LAYOUT, "r")
     if not f then return end
@@ -994,15 +1044,15 @@ local function read_layouts()
     end
     f:close()
 end
- 
+
 local function class_of(w)
     return clean(w.class or w.initialClass or w.initial_class or "")
 end
- 
+
 local function layout_key()
     return shared() and "all" or RI.ws
 end
- 
+
 local function remember()
     if shared() then
         local lk = layout_key()
@@ -1034,7 +1084,7 @@ local function remember()
     end
     write_layouts()
 end
- 
+
 -- after turning on: the windows go back to their places (the same window, or else one of the same app)
 local function bring_back(ws)
     local l = RI.layouts[ws or layout_key()]
@@ -1073,12 +1123,12 @@ local function bring_back(ws)
     end
     return true
 end
- 
+
 -- ---------------------------------------------------------------- on / off
 local function notify(text)
     run(hl.dsp.exec_cmd("command -v notify-send >/dev/null && notify-send -t 1600 -a 'Infinite Desktop' 'Infinite Desktop' '" .. text .. "'"))
 end
- 
+
 -- ---------------------------------------------------------------- every workspace is its own canvas
 -- The windows of the workspace you are on join the canvas: tiled ones are floated (and re-tiled when it is turned off)
 local function join_windows()
@@ -1093,7 +1143,7 @@ local function join_windows()
         end
     end
 end
- 
+
 -- You moved to another workspace: keep this one's view, bring that one's view back. The windows of a workspace
 -- you are not on are never touched, so when you come back everything is exactly where you left it.
 local function enter_ws(ws)
@@ -1113,7 +1163,7 @@ local function enter_ws(ws)
     end
     save()
 end
- 
+
 -- ---------------------------------------------------------------- pins: a home view per workspace
 local function write_pins()
     local out = {}
@@ -1122,7 +1172,7 @@ local function write_pins()
     end
     write_atomic(PINS, table.concat(out))
 end
- 
+
 local function read_pins()
     local f = io.open(PINS, "r")
     if not f then return end
@@ -1134,7 +1184,7 @@ local function read_pins()
     end
     f:close()
 end
- 
+
 -- glide the canvas to an exact view (zoom + position)
 function RI.view_to(nz, nox, noy)
     if not here() then return end
@@ -1146,7 +1196,7 @@ function RI.view_to(nz, nox, noy)
     for _, w in ipairs(list) do place(w, RI.world[w.address], resize) end
     save()
 end
- 
+
 -- remember what is in the middle of the screen right now (and the zoom) as this workspace's home
 function RI.pin_set()
     if not RI.on then notify("Turn Infinite Desktop on to pin a view"); return false end
@@ -1157,7 +1207,7 @@ function RI.pin_set()
     notify("Pinned: this is home for workspace " .. tostring(RI.ws))
     return true
 end
- 
+
 -- go home. Already home: go back to where you were
 function RI.pin_go()
     if not here() then return false end
@@ -1176,7 +1226,50 @@ function RI.pin_go()
     RI.view_to(p.z, nox, noy)
     return true
 end
- 
+
+-- travel to home: it lands in the middle of the screen (zoom kept, unless home_reset_zoom). Already there: go back.
+function RI.home_go()
+    if not here() then return false end
+    local h = home_of(RI.ws)
+    if not h then return false end
+    local mx, my = middle()
+    local oldz = RI.z
+    local nz = RI.cfg.home_reset_zoom and math.max(RI.cfg.min, math.min(RI.cfg.max, 1.0)) or RI.z
+    local nox, noy = mx - h.cx * nz, my - h.cy * nz
+    local p = grid_step(hl.get_active_monitor()) or 30
+    local tol = p * nz / 2 + 2        -- (settling onto the dot lattice can leave home half a cell off-centre)
+    local there = math.abs(RI.z - nz) < 0.002 and math.abs(RI.ox - nox) <= tol and math.abs(RI.oy - noy) <= tol
+    if there and RI.back then
+        local b = RI.back
+        RI.back = nil
+        RI.view_to(b.z, b.ox, b.oy)
+        return true
+    end
+    RI.back = { z = RI.z, ox = RI.ox, oy = RI.oy }
+    local dx, dy = nox - RI.ox, noy - RI.oy
+    if RI.cfg.snap_pan and lattice_fix and nz == oldz then dx, dy = lattice_fix(dx, dy) end
+    RI.view_to(nz, RI.ox + dx, RI.oy + dy)
+    if nz ~= oldz and RI.cfg.snap_pan and lattice_fix then
+        local ax, ay = lattice_fix(0, 0)
+        if math.abs(ax) + math.abs(ay) >= 0.5 then RI.pan(ax, ay) end
+    end
+    return true
+end
+
+-- make the middle of the screen the new home (the nearest dot). Shortcuts are measured from home, so they move with it.
+function RI.home_set()
+    if not here() then notify("Turn Infinite Desktop on first"); return false end
+    local mx, my = middle()
+    local cx, cy = (mx - RI.ox) / RI.z, (my - RI.oy) / RI.z
+    local p = grid_step(hl.get_active_monitor())
+    if p then cx, cy = math.floor(cx / p + 0.5) * p, math.floor(cy / p + 0.5) * p end
+    RI.homes[RI.ws] = { cx = cx, cy = cy }
+    write_homes()
+    save()
+    notify("Home is here now")
+    return true
+end
+
 function RI.pin_clear()
     if RI.pins[RI.ws] then
         RI.pins[RI.ws] = nil
@@ -1184,7 +1277,7 @@ function RI.pin_clear()
         notify("Pin removed")
     end
 end
- 
+
 function RI.set(on)
     on = on and true or false
     if on == RI.on then return end
@@ -1260,11 +1353,11 @@ function RI.set(on)
     end
     save()
 end
- 
+
 function RI.toggle()
     RI.set(not RI.on)
 end
- 
+
 -- has this login already written its state? (then this is a reload, not a fresh start)
 local function session_known()
     local sig = os.getenv("HYPRLAND_INSTANCE_SIGNATURE") or ""
@@ -1275,7 +1368,7 @@ local function session_known()
     f:close()
     return txt:find("sig=" .. sig, 1, true) ~= nil
 end
- 
+
 -- after a config reload of this same session: carry on where it was
 local function restore()
     local f = io.open(STATE, "r")
@@ -1309,7 +1402,7 @@ local function restore()
     RI.world = {}
     bind_keys()
 end
- 
+
 -- ---------------------------------------------------------------- start
 -- opts: { cfg = { ... }, keys = { ... } }, or the same fields flat
 function RI.setup(opts)
@@ -1323,10 +1416,11 @@ function RI.setup(opts)
         return RI
     end
     started = true
- 
+
     local known = session_known()      -- must be asked BEFORE restore(), which writes this login's state
     pcall(read_layouts)
     pcall(read_pins)
+    pcall(read_homes)
     pcall(hold_parse)
     pcall(restore)
     if RI.cfg.autostart and not known and not RI.on then
@@ -1336,12 +1430,12 @@ function RI.setup(opts)
     pcall(bind_toggle)
     pcall(bind_gesture)
     pcall(publish, false)
- 
+
     if CAN_POLL then
         local ok, t = pcall(hl.timer, function() pcall(tick) end, { timeout = TICK_IDLE, type = "repeat" })
         if ok then TIMER = t end
     end
- 
+
     pcall(hl.on, "window.open", function(w) pcall(RI.opened, w) end)
     pcall(hl.on, "window.close", function(w)
         if w and (RI.world[w.address] or RI.tiled[w.address]) then
@@ -1377,6 +1471,5 @@ function RI.setup(opts)
     end)
     return RI
 end
- 
+
 return RI
- 

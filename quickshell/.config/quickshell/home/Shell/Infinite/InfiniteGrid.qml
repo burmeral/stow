@@ -8,6 +8,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
+import Shell.UI
 
 Scope {
     id: root
@@ -18,22 +19,24 @@ Scope {
 
     // ---- styles: cycle with  qs ipc call grid cycle | prev | style <name> ----
     //   dots    no paper: your wallpaper shows, dots in the inverse of its colour
-    //   white   plain white paper (your screen shader softens it), soft grey dots
+    //   white   plain white paper, soft grey dots
     //   black   full black paper
-    //   wallust paper + dots from your wallust palette (skipped while the wallust file is missing)
+    //   wallust (skipped while the wallust file is missing)
+
     readonly property var styleNames: ["dots", "white", "black", "wallust", "clear"]
     property int styleIdx: 0                 // 0 = dots (transparent paper, dots in the inverse colour)
     readonly property string styleName: styleNames[styleIdx]
 
     // wallust: add a template + target (see the template in the instructions), then point this at the target
-    property string wallustFile: Quickshell.env("HOME") + "/.cache/wallust/infinite-grid.conf"
-    property color wuBg: "#101014"
-    property color wuFg: "#d0d0d8"
-    property bool wuValid: false
+    // the wallust palette lives in Theme.qml, one source for every widget
+    readonly property color wuBg: Theme.background
+    readonly property color wuFg: Theme.foreground
+    readonly property bool wuValid: Theme.loaded
 
     // "dots" mode: the colour the wallpaper is assumed to have (wallust's background when available)
+
     property color wallpaperFallback: "#101014"
-    readonly property color wallpaperRef: wuValid ? wuBg : wallpaperFallback
+    readonly property color wallpaperRef: wallpaperFallback
 
     function lum(c) { return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
 
@@ -72,37 +75,11 @@ Scope {
     function setStyle(name) {
         const i = styleNames.indexOf(name)
         if (i < 0) return "unknown style: " + name
-        if (name === "wallust" && !wuValid) return "wallust file not found: " + wallustFile
+        if (name === "wallust" && !wuValid) return "wallust file not found: " + Theme.wallustFile
         styleIdx = i
         return styleName
     }
 
-    function parseWallust(text) {
-        let ok = false
-        const lines = text.split("\n")
-        for (let i = 0; i < lines.length; i++) {
-            const m = lines[i].match(/^\s*(\w+)\s*=\s*(#?[0-9a-fA-F]{6,8})\s*$/)
-            if (!m) continue
-            if (m[1] === "background") { root.wuBg = m[2]; ok = true }
-            else if (m[1] === "foreground") { root.wuFg = m[2] }
-        }
-        root.wuValid = ok
-    }
-
-    FileView {
-        id: wuFile
-        path: root.wallustFile
-        printErrors: false                    // no log spam while the file does not exist yet
-        onLoaded: root.parseWallust(text())
-        onLoadFailed: root.wuValid = false
-    }
-    // wallust rewrites the file whenever you change wallpaper; re-read it now and then
-    Timer {
-        interval: 1000
-        running: true
-        repeat: true
-        onTriggered: wuFile.reload()
-    }
     property real minGapPx: 14            // zoomed far out: draw every Nth dot so they never turn into a haze
     // px per mm for a screen whose reported size is wrong (measure a ruler against it): { "eDP-1": 6.1 }
     property var densityOverride: ({})
@@ -121,6 +98,8 @@ Scope {
     // The view as infinite.lua says it IS (t...), and the view as it is DRAWN (z, ox, oy). The drawn one follows the
     // real one through a spring like your windowsMove, so the dots and icons move together with the windows
     // instead of jumping ahead of them. While windows follow the pointer directly (live), so does the drawing.
+    property real homeX: 0               // HOME in canvas px: the fixed point everything is measured from
+    property real homeY: 0
     property real tz: 1
     property real tox: 0
     property real toy: 0
@@ -189,6 +168,7 @@ Scope {
     function parseView(text) {
         let nws = root.ws, non = root.canvasOn, nlive = root.live
         let nz = root.tz, nox = root.tox, noy = root.toy
+        let nhx = root.homeX, nhy = root.homeY
         const lines = text.split("\n")
         for (let i = 0; i < lines.length; i++) {
             const m = lines[i].match(/^(\w+)=(.*)$/)
@@ -197,11 +177,17 @@ Scope {
             if (m[1] === "ws") nws = parseInt(m[2]) || 0
             else if (m[1] === "on") non = v === 1
             else if (m[1] === "live") nlive = v === 1
+            else if (m[1] === "home") {
+                const p = m[2].split(",")
+                nhx = parseFloat(p[0]) || 0
+                nhy = parseFloat(p[1]) || 0
+            }
             else if (m[1] === "z") nz = v
             else if (m[1] === "ox") nox = v
             else if (m[1] === "oy") noy = v
         }
         const wsChanged = nws !== root.ws
+        root.homeX = nhx; root.homeY = nhy
         root.ws = nws
         root.canvasOn = non
         root.tz = nz; root.tox = nox; root.toy = noy
@@ -270,6 +256,8 @@ Scope {
         function add(open: string, label: string): string { return root.addShortcut(open, label) }
         function addAt(open: string, label: string, x: real, y: real): string { return root.addShortcut(open, label, x, y) }
         function remove(label: string): string { return root.removeShortcut(label) }
+        function rehome(): string { return root.rehomeShortcuts() }
+        function shift(dx: real, dy: real): string { return root.shiftShortcuts(dx, dy) }
         function status(): string { return root.shortcutStatus() }
     }
     Connections {
@@ -392,14 +380,34 @@ Scope {
             if (px === undefined || isNaN(px) || py === undefined || isNaN(py)) {
                 const sc = Quickshell.screens[0]
                 const cell = root.gridMm * root.density(sc) * root.z
-                px = Math.round((sc.width / 2 - (root.ox - sc.x)) / cell - w / 2)
-                py = Math.round((sc.height / 2 - (root.oy - sc.y)) / cell - h / 2)
+                const pitch = root.gridMm * root.density(sc)       // canvas px per cell
+                px = Math.round((sc.width / 2 - (root.ox - sc.x)) / cell - root.homeX / pitch - w / 2)
+                py = Math.round((sc.height / 2 - (root.oy - sc.y)) / cell - root.homeY / pitch - h / 2)
                 // do not land exactly on top of one that is already there
                 let guard = 0
                 while (guard++ < 50 && list.some(function(e) { return Math.abs(e.x - px) < 2 && Math.abs(e.y - py) < 2 })) px += w + 2
             }
             list.push({ label: name, x: Math.round(px), y: Math.round(py), open: open })
             return "added \"" + name + "\" on workspace " + root.ws + " at " + Math.round(px) + "," + Math.round(py)
+        })
+    }
+
+    // Shortcuts are measured from HOME now. Ones made before that were measured from the screen's top-left corner;
+    // run this once per workspace to move them over so they stay where they are.
+    function rehomeShortcuts() {
+        const pitch = root.gridMm * root.density(Quickshell.screens[0])
+        const hx = Math.round(root.homeX / pitch), hy = Math.round(root.homeY / pitch)
+        return root.updateShortcuts(function(list) {
+            list.forEach(function(e) { e.x -= hx; e.y -= hy })
+            return "workspace " + root.ws + ": " + list.length + " shortcut(s) are now measured from home (moved by "
+                + (-hx) + "," + (-hy) + ")"
+        })
+    }
+
+    function shiftShortcuts(dx, dy) {
+        return root.updateShortcuts(function(list) {
+            list.forEach(function(e) { e.x += Math.round(dx); e.y += Math.round(dy) })
+            return "moved " + list.length + " shortcut(s) by " + Math.round(dx) + "," + Math.round(dy)
         })
     }
 
@@ -413,7 +421,9 @@ Scope {
     }
 
     function shortcutStatus() {
+        const pitch = root.gridMm * root.density(Quickshell.screens[0])
         return "file=" + root.shortcutsFile
+            + " | home(cells from the corner)=" + Math.round(root.homeX / pitch) + "," + Math.round(root.homeY / pitch)
             + " loaded=" + root.shortcutsLoaded
             + " error=" + (root.shortcutsError || "none")
             + " | view: ws=" + root.ws + " canvasOn=" + root.canvasOn
@@ -430,6 +440,101 @@ Scope {
         else if (e.open) launcher.command = ["xdg-open", root.expand(e.open)]
         else return
         launcher.running = true
+    }
+
+    // ---- the coordinate display: on the screen (not the canvas), above your windows, drag it anywhere ----
+    // It shows where the middle of the screen is, measured from HOME (+x right, +y down), the same numbers
+    // shortcuts.json uses. Wallust colours and the squircle shape come from Theme.qml / Squircle.qml.
+    property bool showHud: true
+    property bool hudOnlyWhenOn: true         // only while Infinite Desktop is on (off: the numbers mean nothing)
+    property string hudScreen: ""             // screen name; "" = the first screen
+    property string coordUnit: "cells"        // "cells" (grid steps) or "mm"
+    property real hudFx: 0.9                  // where it sits: its middle, as a fraction of the screen
+    property real hudFy: 0.07
+    readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || (home + "/.local/state")) + "/hypr-infinite"
+    readonly property string hudFile: stateDir + "/hud"
+
+    function parseHud(text) {
+        const lines = text.split("\n")
+        for (let i = 0; i < lines.length; i++) {
+            const m = lines[i].match(/^(\w+)=([0-9.\-]+)$/)
+            if (!m) continue
+            const v = parseFloat(m[2])
+            if (isNaN(v)) continue
+            if (m[1] === "fx") root.hudFx = Math.max(0, Math.min(1, v))
+            else if (m[1] === "fy") root.hudFy = Math.max(0, Math.min(1, v))
+        }
+    }
+
+    FileView {
+        id: hudStore
+        path: root.hudFile
+        printErrors: false                    // fine until you have dragged it once
+        onLoaded: root.parseHud(text())
+    }
+
+    Process { id: hudWriter }
+
+    function saveHud() {
+        hudWriter.command = ["sh", "-c", 'mkdir -p "$(dirname "$2")" && printf "%s" "$1" > "$2"',
+            "sh", "fx=" + root.hudFx.toFixed(4) + "\nfy=" + root.hudFy.toFixed(4) + "\n", root.hudFile]
+        hudWriter.running = true
+    }
+
+    // qs -c shell ipc call hud toggle | show | hide | reset | unit mm
+    IpcHandler {
+        target: "hud"
+        function toggle(): void { root.showHud = !root.showHud }
+        function show(): void { root.showHud = true }
+        function hide(): void { root.showHud = false }
+        function reset(): void { root.hudFx = 0.9; root.hudFy = 0.07; root.saveHud() }
+        function unit(name: string): string {
+            if (name !== "cells" && name !== "mm") return "unit is cells or mm"
+            root.coordUnit = name
+            return name
+        }
+    }
+
+    Variants {
+        model: Quickshell.screens
+
+        PanelWindow {
+            id: hudWin
+            required property var modelData
+            readonly property bool mine: root.hudScreen ? modelData.name === root.hudScreen
+                                                       : modelData === Quickshell.screens[0]
+
+            screen: modelData
+            visible: mine && root.showHud && (!root.hudOnlyWhenOn || root.canvasOn)
+            color: "transparent"
+            exclusionMode: ExclusionMode.Ignore
+            WlrLayershell.layer: WlrLayer.Top
+            WlrLayershell.namespace: "infinite-hud"
+            anchors { top: true; bottom: true; left: true; right: true }
+            mask: Region { item: hudItem }          // clicks pass through everywhere except on the display itself
+
+            // the middle of this screen, in canvas px, measured from home, then in cells (or mm)
+            readonly property real cellPx: root.gridMm * root.density(modelData)
+            readonly property real unitScale: root.coordUnit === "mm" ? root.gridMm : 1
+            readonly property real viewX: ((modelData.width / 2 - (root.ox - modelData.x)) / root.z - root.homeX) / cellPx * unitScale
+            readonly property real viewY: ((modelData.height / 2 - (root.oy - modelData.y)) / root.z - root.homeY) / cellPx * unitScale
+
+            CoordHud {
+                id: hudItem
+                dens: root.density(hudWin.modelData)
+                coordX: hudWin.viewX
+                coordY: hudWin.viewY
+                zoom: root.z
+                unit: root.coordUnit
+                fx: root.hudFx
+                fy: root.hudFy
+                onDropped: function(nfx, nfy) {
+                    root.hudFx = nfx
+                    root.hudFy = nfy
+                    root.saveHud()
+                }
+            }
+        }
     }
 
     // ---- one background window per screen ----
@@ -528,8 +633,8 @@ Scope {
                 slotIndex: 0
                 entry: root.shortcutAt(0)
                 cell: win.sp
-                originX: root.ox - win.modelData.x
-                originY: root.oy - win.modelData.y
+                originX: root.ox - win.modelData.x + root.homeX * root.z
+                originY: root.oy - win.modelData.y + root.homeY * root.z
                 ink: root.inkColor
                 home: root.home
                 fallbackIcon: root.defaultIcon
@@ -547,8 +652,8 @@ Scope {
                 slotIndex: 1
                 entry: root.shortcutAt(1)
                 cell: win.sp
-                originX: root.ox - win.modelData.x
-                originY: root.oy - win.modelData.y
+                originX: root.ox - win.modelData.x + root.homeX * root.z
+                originY: root.oy - win.modelData.y + root.homeY * root.z
                 ink: root.inkColor
                 home: root.home
                 fallbackIcon: root.defaultIcon
@@ -566,8 +671,8 @@ Scope {
                 slotIndex: 2
                 entry: root.shortcutAt(2)
                 cell: win.sp
-                originX: root.ox - win.modelData.x
-                originY: root.oy - win.modelData.y
+                originX: root.ox - win.modelData.x + root.homeX * root.z
+                originY: root.oy - win.modelData.y + root.homeY * root.z
                 ink: root.inkColor
                 home: root.home
                 fallbackIcon: root.defaultIcon
@@ -585,8 +690,8 @@ Scope {
                 slotIndex: 3
                 entry: root.shortcutAt(3)
                 cell: win.sp
-                originX: root.ox - win.modelData.x
-                originY: root.oy - win.modelData.y
+                originX: root.ox - win.modelData.x + root.homeX * root.z
+                originY: root.oy - win.modelData.y + root.homeY * root.z
                 ink: root.inkColor
                 home: root.home
                 fallbackIcon: root.defaultIcon
@@ -604,8 +709,8 @@ Scope {
                 slotIndex: 4
                 entry: root.shortcutAt(4)
                 cell: win.sp
-                originX: root.ox - win.modelData.x
-                originY: root.oy - win.modelData.y
+                originX: root.ox - win.modelData.x + root.homeX * root.z
+                originY: root.oy - win.modelData.y + root.homeY * root.z
                 ink: root.inkColor
                 home: root.home
                 fallbackIcon: root.defaultIcon
@@ -623,8 +728,8 @@ Scope {
                 slotIndex: 5
                 entry: root.shortcutAt(5)
                 cell: win.sp
-                originX: root.ox - win.modelData.x
-                originY: root.oy - win.modelData.y
+                originX: root.ox - win.modelData.x + root.homeX * root.z
+                originY: root.oy - win.modelData.y + root.homeY * root.z
                 ink: root.inkColor
                 home: root.home
                 fallbackIcon: root.defaultIcon
@@ -642,8 +747,8 @@ Scope {
                 slotIndex: 6
                 entry: root.shortcutAt(6)
                 cell: win.sp
-                originX: root.ox - win.modelData.x
-                originY: root.oy - win.modelData.y
+                originX: root.ox - win.modelData.x + root.homeX * root.z
+                originY: root.oy - win.modelData.y + root.homeY * root.z
                 ink: root.inkColor
                 home: root.home
                 fallbackIcon: root.defaultIcon
@@ -661,8 +766,8 @@ Scope {
                 slotIndex: 7
                 entry: root.shortcutAt(7)
                 cell: win.sp
-                originX: root.ox - win.modelData.x
-                originY: root.oy - win.modelData.y
+                originX: root.ox - win.modelData.x + root.homeX * root.z
+                originY: root.oy - win.modelData.y + root.homeY * root.z
                 ink: root.inkColor
                 home: root.home
                 fallbackIcon: root.defaultIcon
@@ -680,8 +785,8 @@ Scope {
                 slotIndex: 8
                 entry: root.shortcutAt(8)
                 cell: win.sp
-                originX: root.ox - win.modelData.x
-                originY: root.oy - win.modelData.y
+                originX: root.ox - win.modelData.x + root.homeX * root.z
+                originY: root.oy - win.modelData.y + root.homeY * root.z
                 ink: root.inkColor
                 home: root.home
                 fallbackIcon: root.defaultIcon
@@ -699,8 +804,8 @@ Scope {
                 slotIndex: 9
                 entry: root.shortcutAt(9)
                 cell: win.sp
-                originX: root.ox - win.modelData.x
-                originY: root.oy - win.modelData.y
+                originX: root.ox - win.modelData.x + root.homeX * root.z
+                originY: root.oy - win.modelData.y + root.homeY * root.z
                 ink: root.inkColor
                 home: root.home
                 fallbackIcon: root.defaultIcon
@@ -718,8 +823,8 @@ Scope {
                 slotIndex: 10
                 entry: root.shortcutAt(10)
                 cell: win.sp
-                originX: root.ox - win.modelData.x
-                originY: root.oy - win.modelData.y
+                originX: root.ox - win.modelData.x + root.homeX * root.z
+                originY: root.oy - win.modelData.y + root.homeY * root.z
                 ink: root.inkColor
                 home: root.home
                 fallbackIcon: root.defaultIcon
@@ -737,8 +842,8 @@ Scope {
                 slotIndex: 11
                 entry: root.shortcutAt(11)
                 cell: win.sp
-                originX: root.ox - win.modelData.x
-                originY: root.oy - win.modelData.y
+                originX: root.ox - win.modelData.x + root.homeX * root.z
+                originY: root.oy - win.modelData.y + root.homeY * root.z
                 ink: root.inkColor
                 home: root.home
                 fallbackIcon: root.defaultIcon

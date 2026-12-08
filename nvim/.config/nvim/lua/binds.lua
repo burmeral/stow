@@ -67,35 +67,52 @@ vim.keymap.set("n", "<leader>r", [[:s/\<<C-r><C-w>\>/<C-r><C-w>/g<Left><Left><Le
 vim.keymap.set("n", "<leader>R", [[:%s/\<<C-r><C-w>\>/<C-r><C-w>/gc<Left><Left><Left>]], { desc = "Global replace" })
 
 -- Files
-vim.keymap.set("n", "<leader>ff", "<cmd>lua Snacks.picker.files()<CR>", { desc = "Find file" })
-vim.keymap.set("n", "<leader>fe", "<cmd>lua Snacks.explorer()<CR>", { desc = "Open explorer" })
-vim.keymap.set("n", "<leader>fr", "<cmd>lua Snacks.picker.recent()<CR>", { desc = "Recent files" })
-vim.keymap.set("n", "<leader>fg", "<cmd>lua Snacks.picker.grep()<CR>", { desc = "Find text" })
+vim.keymap.set("n", "<leader>ff", function()
+    require("oil").open()
+end, { desc = "Open file manager" })
 
--- Paths
-vim.keymap.set("n", "<leader>fc", function()
-    Snacks.picker.files({ cwd = vim.fn.stdpath("config") })
-end, { desc = "Open nvim directory" })
-
-vim.keymap.set("n", "<leader>fC", function()
-    Snacks.picker.files({ cwd = vim.fn.expand("~/Stow") })
-end, { desc = "Open stow directory" })
-
-vim.keymap.set("n", "<leader>fN", function()
-    Snacks.picker.files({ cwd = "/etc/nixos" })
-end, { desc = "Open nixos directory" })  
-
-vim.keymap.set("n", "<leader>fH", function()
-    Snacks.picker.files({ cwd = vim.fn.expand("~/.config/hypr/") })
-end, { desc = "Open hypr directory" })  
-
--- Org
---vim.keymap.set("n", "<leader>od", "<cmd> <CR>", { desc = "Open Org dashboard" })
+vim.keymap.set("n", "<leader>fe", function()
+    require("fyler").open({
+        kind = "split_left_most",
+    })
+end, { desc = "File explorer" })
 
 -- Commands
 vim.keymap.set("n", "<leader><leader>", ":", { desc = "Open command line" })
 vim.keymap.set("n", "<leader>L", "<cmd>Lazy<CR>", { desc = "Open Lazy menu" })
 
---
---vim.keymap.set("n", "<leader>", "<cmd><CR>", { desc = "" })
+-- Completion
+vim.keymap.set("i", "<Tab>", function()
+    return vim.fn.pumvisible() == 1
+        and "<C-n>"
+        or "<Tab>"
+end, { expr = true })
 
+vim.keymap.set("i", "<S-Tab>", function()
+    return vim.fn.pumvisible() == 1
+        and "<C-p>"
+        or "<S-Tab>"
+end, { expr = true })
+
+-- Ctrl + H/J/K/L instead of directionals
+vim.keymap.set("n", "<C-j>", "<Down>", {
+    desc = "UI: Down",
+})
+
+vim.keymap.set("n", "<C-k>", "<Up>", {
+    desc = "UI: Up",
+})
+
+-- Window navigation
+vim.keymap.set("n", "<leader>vh", "<C-w>h", { desc = "Focus left pane" })
+vim.keymap.set("n", "<leader>vj", "<C-w>j", { desc = "Focus lower pane" })
+vim.keymap.set("n", "<leader>vk", "<C-w>k", { desc = "Focus upper pane" })
+vim.keymap.set("n", "<leader>vl", "<C-w>l", { desc = "Focus right pane" })
+
+vim.keymap.set("n", "<leader>vs", "<C-w>s", { desc = "Split horizontally" })
+vim.keymap.set("n", "<leader>vv", "<C-w>v", { desc = "Split vertically" })
+vim.keymap.set("n", "<leader>vq", "<C-w>q", { desc = "Close pane" })
+vim.keymap.set("n", "<leader>v=", "<C-w>=", { desc = "Equalize panes" })
+
+-- Template
+-- vim.keymap.set("n", "<leader>", "<cmd><CR>", { desc = "" })

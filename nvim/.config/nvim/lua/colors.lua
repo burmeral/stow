@@ -1,12 +1,12 @@
 local colors = {
-    bg = "#000000",
-    fg = "#FFFFFF",
-    red = "#9E5641",
-    green = "#6C7E55",
-    yellow = "#CAAF2B",
-    blue = "#4C8EA1",
-    magenta = "#956D9D",
-    cyan = "#7C9AA6",
+    bg = "#E2ECF3",
+    fg = "#170F04",
+    red = "#888C23",
+    green = "#625A19",
+    yellow = "#153049",
+    blue = "#443915",
+    magenta = "#533515",
+    cyan = "#3A2B12",
 }
 
 vim.api.nvim_set_hl(0, "Normal", {
