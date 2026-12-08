@@ -1,9 +1,7 @@
 import Quickshell 
 
 Scope {
-    Bar {}
-    RightBar {}
-    Border {}
+    Frame {}
     Notify {}
     InfiniteGrid {}
     InfiniteShortcut {}

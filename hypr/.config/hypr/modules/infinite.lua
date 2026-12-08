@@ -1,17 +1,19 @@
 -- ~/.config/hypr/modules/infinite.lua
 
--- Infinite desktop for Hyprland (0.56+ Lua config). 
+-- Infinite desktop for Hyprland (0.56+ Lua) 
 
 -- Ported from DarkShadowShell's rice-infinite.lua (MIT), which is itself based on
 -- sarodscommits' hyprland-infinitie-desktop-v2 (MIT).
 
---   While it is ON (toggle: SUPER + F):
---   CTRL + wheel / CTRL + two-finger scroll    zoom out / in around the pointer
+
+-- While it is ON (toggle: SUPER + F):
+--   CTRL + wheel / CTRL + two-finger scroll   zoom out / in around the pointer
 --   CTRL + ALT + = / -  and  CTRL + ALT + 0    zoom in / out / back to 100 %
 --   SUPER + wheel (+SHIFT for sideways)        pan the canvas
 --   hold SUPER + ALT, move mouse OR finger     the canvas follows the pointer, live
 --   3-finger swipe on the touchpad             pan the canvas (works ON and OFF)
 --   SUPER + CTRL + arrows                      glide to the next window that way
+--   Always (on or off): hold SUPER + ALT and 3-finger swipe move the floating windows of the workspace.
 
 local RI = {}
  
@@ -48,7 +50,12 @@ RI.cfg = {
     grid = 0,               -- fallback grid step in canvas px, used only if Quickshell has not published one (0 = none)
     nudge = 20,             -- px per press for RI.nudge (keyboard move of a floating window)
     focus_warp = true,      -- RI.focus_dir also moves the pointer onto the window it focuses
-
+    autostart = true,       -- turn Infinite Desktop on by itself once per login (a reload, or your own off, is respected)
+    -- After a pan (or zoom) the view settles by up to half a grid cell so the dots always sit at the same places
+    -- on the screen. That keeps the grid looking the same on every workspace instead of drifting by odd pixels.
+    snap_pan = true,        -- settle after a pan
+    snap_zoom = true,       -- settle after a zoom
+    grid_anchor = "center",-- where the dots line up: "topleft" (a dot in the screen's corner) or "center"
     -- Hyprland's windowsMove animation is turned off while panning live and put back after.
     -- Set this to the SAME values as your windowsMove animation: { speed = 4.79, spring = "snappy" }
     -- or { speed = 3, bezier = "quick" }
@@ -82,6 +89,7 @@ local poll = { last = nil, held = false, ax = 0, ay = 0, idle = 0 }
 local TICK_IDLE, TICK_FAST = 16, 4
 local TIMER = nil
 local bind_keys, unbind_keys
+local lattice_fix   -- defined with the grid code below: dx, dy -> dx, dy that lands the view on the dot lattice
 local KEYS = {}
 local toggle_key = nil
 local started = false
@@ -119,8 +127,11 @@ local function publish(held)
     if not RI.cfg.publish_view then return end
     -- ws = the workspace this view belongs to (Quickshell draws that workspace's shortcuts with it)
     local ws = RI.on and RI.ws or active_ws() or 0
-    write_atomic(VIEW, string.format("on=%d\nhold=%d\nws=%s\nz=%.5f\nox=%.2f\noy=%.2f\ngrid=%d\n",
-        RI.on and 1 or 0, held and 1 or 0, tostring(ws), RI.z, RI.ox, RI.oy, tonumber(RI.cfg.grid) or 0))
+    -- live = windows are following the pointer directly (their animation is off): the overlay must follow just as
+    -- directly. Otherwise windows glide on Hyprland's spring and the overlay glides on the same kind of spring.
+    write_atomic(VIEW, string.format("on=%d\nhold=%d\nlive=%d\nws=%s\nz=%.5f\nox=%.2f\noy=%.2f\ngrid=%d\n",
+        RI.on and 1 or 0, held and 1 or 0, (held or liveMove) and 1 or 0, tostring(ws), RI.z, RI.ox, RI.oy,
+        tonumber(RI.cfg.grid) or 0))
 end
  
 local function save()
@@ -303,6 +314,10 @@ function RI.zoom_to(nz, cx, cy)
     local wx, wy = (cx - RI.ox) / RI.z, (cy - RI.oy) / RI.z
     RI.z = nz
     RI.ox, RI.oy = cx - wx * nz, cy - wy * nz
+    if RI.cfg.snap_zoom and lattice_fix then
+        local ax, ay = lattice_fix(0, 0)
+        RI.ox, RI.oy = RI.ox + ax, RI.oy + ay
+    end
     for _, w in ipairs(list) do place(w, RI.world[w.address], true) end
     save()
 end
@@ -325,6 +340,7 @@ end
  
 function RI.pan(dx, dy, live)
     if not here() then return end
+    if not live and RI.cfg.snap_pan and lattice_fix then dx, dy = lattice_fix(dx, dy) end
     local list = wins()
     for _, w in ipairs(list) do canvas(w) end
     RI.ox, RI.oy = RI.ox + dx, RI.oy + dy
@@ -333,8 +349,14 @@ function RI.pan(dx, dy, live)
 end
  
 function RI.save()
+    local wasLive = liveMove
     if liveMove then liveMove = false; live_anim(false) end
     save()
+    -- the pan has stopped: settle onto the lattice (the animation is back on, so this glides)
+    if wasLive and RI.cfg.snap_pan and lattice_fix then
+        local dx, dy = lattice_fix(0, 0)
+        if math.abs(dx) + math.abs(dy) >= 0.5 then RI.pan(dx, dy) end
+    end
 end
  
 -- the floating windows of the workspace you are on (for panning while Infinite Desktop is off)
@@ -488,6 +510,14 @@ local function tick()
         return
     end
     if not poll.held then
+        -- autostart: wait for Hyprland to say it has started (or ~5 s, in case it already had), then switch on once
+        if RI.autostart_wait then
+            RI.autostart_ticks = (RI.autostart_ticks or 0) + 1
+            if (RI.autostart_due or RI.autostart_ticks > 300) and active_ws() ~= nil then
+                RI.autostart_wait, RI.autostart_due = false, false
+                pcall(RI.set, true)
+            end
+        end
         -- a touchpad swipe or edge push is over once it has been quiet for ~0.3 s: put the animation back, save
         if liveMove then
             poll.idle = poll.idle + 1
@@ -833,6 +863,27 @@ function RI.snap(w)
         save()
     end
     return true
+end
+ 
+-- How far the view has to move so the dots land on the same screen places every time. The dots are drawn at
+-- offset + n * step * zoom; this makes (offset - the monitor's corner) a whole number of those steps.
+-- No grid published (hidden, or Quickshell not running) = nothing to settle onto = no change.
+lattice_fix = function(dx, dy)
+    local m = hl.get_active_monitor()
+    local p = grid_step(m)
+    if not p then return dx, dy end
+    local sp = p * RI.z
+    if sp < 3 then return dx, dy end
+    local mx, my = tonumber(m.x) or 0, tonumber(m.y) or 0
+    local ax, ay = 0, 0
+    if RI.cfg.grid_anchor == "center" then
+        local sc = tonumber(m.scale) or 1
+        if sc <= 0 then sc = 1 end
+        ax, ay = (tonumber(m.width) or 1920) / sc / 2, (tonumber(m.height) or 1080) / sc / 2
+    end
+    local tx, ty = RI.ox + dx - mx - ax, RI.oy + dy - my - ay
+    local nx, ny = math.floor(tx / sp + 0.5) * sp, math.floor(ty / sp + 0.5) * sp
+    return dx + (nx - tx), dy + (ny - ty)
 end
  
 -- ---------------------------------------------------------------- keys
@@ -1214,6 +1265,17 @@ function RI.toggle()
     RI.set(not RI.on)
 end
  
+-- has this login already written its state? (then this is a reload, not a fresh start)
+local function session_known()
+    local sig = os.getenv("HYPRLAND_INSTANCE_SIGNATURE") or ""
+    if sig == "" then return true end          -- cannot tell logins apart: never switch on by itself
+    local f = io.open(STATE, "r")
+    if not f then return false end
+    local txt = f:read("*a")
+    f:close()
+    return txt:find("sig=" .. sig, 1, true) ~= nil
+end
+ 
 -- after a config reload of this same session: carry on where it was
 local function restore()
     local f = io.open(STATE, "r")
@@ -1262,10 +1324,15 @@ function RI.setup(opts)
     end
     started = true
  
+    local known = session_known()      -- must be asked BEFORE restore(), which writes this login's state
     pcall(read_layouts)
     pcall(read_pins)
     pcall(hold_parse)
     pcall(restore)
+    if RI.cfg.autostart and not known and not RI.on then
+        RI.autostart_wait = true
+        pcall(hl.on, "hyprland.start", function() RI.autostart_due = true end)
+    end
     pcall(bind_toggle)
     pcall(bind_gesture)
     pcall(publish, false)
@@ -1313,4 +1380,3 @@ end
  
 return RI
  
-

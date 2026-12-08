@@ -49,8 +49,8 @@ local infBinds = {
     { mod = subMod, key = { "bracketleft" },  command = 'notify-send -t 1500 "grid" "$(' .. grid .. 'prev)"' },
 
     -- Pins
-    { key = { "period" }, dispatch = function() RI.pin_go() end },
-    { mod = mainMod .. "SHIFT + ", key = { "period" }, dispatch = function() RI.pin_set() end }, 
+    { key = { "comma" }, dispatch = function() RI.pin_go() end },
+    { mod = mainMod .. "SHIFT + ", key = { "comma" }, dispatch = function() RI.pin_set() end }, 
 
 }
 

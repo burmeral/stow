@@ -16,16 +16,16 @@ Scope {
     property real gridMm: 5.0             // one step between dots (see the note about 0.5 mm)
     property real dotMm: 0.35             // dot diameter at 100 % zoom
 
-    //   cycle with  qs ipc call grid cycle | prev | style <name> 
+    // ---- styles: cycle with  qs ipc call grid cycle | prev | style <name> ----
     //   dots    no paper: your wallpaper shows, dots in the inverse of its colour
     //   white   plain white paper (your screen shader softens it), soft grey dots
     //   black   full black paper
     //   wallust paper + dots from your wallust palette (skipped while the wallust file is missing)
-
-    readonly property var styleNames: ["dots", "white", "black", "wallust"]
-    property int styleIdx: 2
+    readonly property var styleNames: ["dots", "white", "black", "wallust", "clear"]
+    property int styleIdx: 0                 // 0 = dots (transparent paper, dots in the inverse colour)
     readonly property string styleName: styleNames[styleIdx]
 
+    // wallust: add a template + target (see the template in the instructions), then point this at the target
     property string wallustFile: Quickshell.env("HOME") + "/.cache/wallust/infinite-grid.conf"
     property color wuBg: "#101014"
     property color wuFg: "#d0d0d8"
@@ -47,13 +47,13 @@ Scope {
     }
 
     readonly property color paperColor:
-        styleName === "dots" ? "transparent"
+        (styleName === "dots" || styleName === "clear") ? "transparent"
         : styleName === "white" ? "#ffffff"
         : styleName === "black" ? "#000000"
         : wuBg
 
     readonly property color inkColor:
-        styleName === "dots" ? invertInk(wallpaperRef)
+        (styleName === "dots" || styleName === "clear") ? invertInk(wallpaperRef)
         : styleName === "white" ? "#b8b8c2"
         : styleName === "black" ? "#3f3f48"
         : Qt.tint(wuBg, Qt.rgba(wuFg.r, wuFg.g, wuFg.b, 0.35))
@@ -96,7 +96,6 @@ Scope {
         onLoaded: root.parseWallust(text())
         onLoadFailed: root.wuValid = false
     }
-
     // wallust rewrites the file whenever you change wallpaper; re-read it now and then
     Timer {
         interval: 1000
@@ -104,23 +103,83 @@ Scope {
         repeat: true
         onTriggered: wuFile.reload()
     }
-
     property real minGapPx: 14            // zoomed far out: draw every Nth dot so they never turn into a haze
     // px per mm for a screen whose reported size is wrong (measure a ruler against it): { "eDP-1": 6.1 }
     property var densityOverride: ({})
 
-    property bool showGrid: true              // flip with:  qs ipc call grid toggle
+    // ---- visibility ----
+    property bool showGrid: true          // flip with:  qs ipc call grid toggle
     property bool hideRevealsWallpaper: true  // hiding removes the whole layer, so your normal wallpaper shows.
                                               // false: only the dots hide and the paper colour stays
-    property bool onlyWhenOn: false           // true: dots only while Infinite Desktop is on
-    property bool canvasOn: false             // read from the view file
-
-    // Hiding the grid also switches snapping off
+    property bool onlyWhenOn: false       // true: dots only while Infinite Desktop is on
+    property bool canvasOn: false         // read from the view file
+    // Hiding the grid also switches snapping off (an empty grid file = nothing to snap to), so windows never
+    // snap to dots you cannot see. The paper colour stays either way.
     readonly property bool gridActive: showGrid && (!onlyWhenOn || canvasOn)
 
+    // ---- the canvas view, written by infinite.lua (publish_view = true) ----
+    // The view as infinite.lua says it IS (t...), and the view as it is DRAWN (z, ox, oy). The drawn one follows the
+    // real one through a spring like your windowsMove, so the dots and icons move together with the windows
+    // instead of jumping ahead of them. While windows follow the pointer directly (live), so does the drawing.
+    property real tz: 1
+    property real tox: 0
+    property real toy: 0
+    property bool live: false
     property real z: 1
     property real ox: 0
     property real oy: 0
+
+    property real springStiffness: 1200      // the same three numbers as your hl.curve("snappy", ...)
+    property real springDamping: 69
+    property real springMass: 1
+    property real springTime: 1.0            // >1 = slower, <1 = faster. Tune until icons and windows arrive together
+    property bool springNoOvershoot: true    // never swing past the target, even if the numbers above would
+    property bool viewReady: false
+    property real vox: 0                     // velocities
+    property real voy: 0
+    property real vz: 0
+
+    function snapView() {
+        root.ox = root.tox; root.oy = root.toy; root.z = root.tz
+        root.vox = 0; root.voy = 0; root.vz = 0
+        springFrames.running = false
+    }
+
+    function kickView() {
+        if (root.live || root.springStiffness <= 0) root.snapView()
+        else springFrames.running = true
+    }
+
+    onToxChanged: kickView()
+    onToyChanged: kickView()
+    onTzChanged: kickView()
+    onLiveChanged: kickView()
+
+    FrameAnimation {
+        id: springFrames
+        onTriggered: {
+            const k = root.springStiffness, m = root.springMass
+            let c = root.springDamping
+            if (root.springNoOvershoot) c = Math.max(c, 2 * Math.sqrt(k * m))     // critical damping at least
+            const total = Math.min(frameTime, 0.05) / Math.max(root.springTime, 0.05)
+            const n = Math.max(1, Math.ceil(total / 0.004))
+            const h = total / n
+            let x = root.ox, y = root.oy, s = root.z
+            let vx = root.vox, vy = root.voy, vs = root.vz
+            for (let i = 0; i < n; i++) {
+                vx += (k * (root.tox - x) - c * vx) / m * h; x += vx * h
+                vy += (k * (root.toy - y) - c * vy) / m * h; y += vy * h
+                vs += (k * (root.tz - s) - c * vs) / m * h; s += vs * h
+            }
+            if (Math.abs(root.tox - x) < 0.05 && Math.abs(root.toy - y) < 0.05 && Math.abs(root.tz - s) < 0.0002
+                    && Math.abs(vx) < 1 && Math.abs(vy) < 1 && Math.abs(vs) < 0.01) {
+                root.snapView()
+                return
+            }
+            root.ox = x; root.oy = y; root.z = s
+            root.vox = vx; root.voy = vy; root.vz = vs
+        }
+    }
     readonly property string dir: Quickshell.env("XDG_RUNTIME_DIR") + "/hypr-infinite"
 
     function density(sc) {
@@ -128,17 +187,27 @@ Scope {
     }
 
     function parseView(text) {
+        let nws = root.ws, non = root.canvasOn, nlive = root.live
+        let nz = root.tz, nox = root.tox, noy = root.toy
         const lines = text.split("\n")
         for (let i = 0; i < lines.length; i++) {
             const m = lines[i].match(/^(\w+)=(.*)$/)
             if (!m) continue
             const v = parseFloat(m[2])
-            if (m[1] === "ws") root.ws = parseInt(m[2]) || 0
-            else if (m[1] === "on") root.canvasOn = v === 1
-            else if (m[1] === "z") root.z = v
-            else if (m[1] === "ox") root.ox = v
-            else if (m[1] === "oy") root.oy = v
+            if (m[1] === "ws") nws = parseInt(m[2]) || 0
+            else if (m[1] === "on") non = v === 1
+            else if (m[1] === "live") nlive = v === 1
+            else if (m[1] === "z") nz = v
+            else if (m[1] === "ox") nox = v
+            else if (m[1] === "oy") noy = v
         }
+        const wsChanged = nws !== root.ws
+        root.ws = nws
+        root.canvasOn = non
+        root.tz = nz; root.tox = nox; root.toy = noy
+        root.live = nlive
+        // another workspace has its own view and its windows did not move: jump there, do not glide
+        if (wsChanged || !root.viewReady) { root.viewReady = true; root.snapView() }
     }
 
     FileView {
@@ -148,7 +217,7 @@ Scope {
     }
 
     // The module replaces the file with a rename on every write, which file watchers can lose track of, so
-    // just re-read the tiny file every frame instead
+    // just re-read the tiny file every frame instead.
     Timer {
         interval: 16
         running: true
@@ -195,7 +264,7 @@ Scope {
         function style(name: string): string { return root.setStyle(name) }
     }
 
-    // qs -c shell ipc call shortcuts add ~/PATH "Shortcut Name"
+    // qs -c shell ipc call shortcuts add ~/Pictures "Pictures"
     IpcHandler {
         target: "shortcuts"
         function add(open: string, label: string): string { return root.addShortcut(open, label) }
@@ -208,27 +277,29 @@ Scope {
         function onScreensChanged() { root.publishGrid() }
     }
 
-    property string labelFont: "SF Pro Text"       
+    // ---- shortcut look ----
+    property string labelFont: "SF Pro Text"       // any family fontconfig knows; "Space Grotesk" later
     property int labelWeight: Font.Medium
-    property real labelMm: 3                       // text size in millimetres (scales with zoom)
+    property real labelMm: 3                     // text size in millimetres (scales with zoom)
     property bool labelAuto: true                  // white text, switching to dark text on a light paper
     property color labelColor: "#ffffff"           // used when labelAuto is false
-    property color labelOutline: "#1ADEDDDA"       
-    property real defaultSize: 4                   // icon size in grid cells (2 = 10 mm at gridMm 5); "w"/"h" override it
+    property color labelOutline: "#80DEDDDA"       // #AARRGGBB (alpha FIRST): 50 % light grey. "transparent" = none
+    property real defaultSize: 2                   // icon size in grid cells (2 = 10 mm at gridMm 5); "w"/"h" override it
     readonly property bool paperIsLight: paperColor.a > 0.5 && lum(paperColor) > 0.6
     readonly property color labelColorUsed: labelAuto ? (paperIsLight ? "#111111" : "#ffffff") : labelColor
 
-    // used by any shortcut that has no icon of its own 
+    // used by any shortcut that has no "icon" of its own (your macOS folder png goes here)
     property string defaultIcon: Quickshell.env("HOME") + "/.config/infinite/icons/folder.png"
 
-    property int ws: 0                   
+    // ---- shortcuts: icons that live on the canvas, one set per workspace ----
+    property int ws: 0                    // the workspace the current view belongs to (from the view file)
     readonly property string home: Quickshell.env("HOME")
     property string shortcutsFile: home + "/.config/infinite/shortcuts.json"
     property var shortcuts: ({})
     property string lastShortcutsText: ""
     property bool shortcutsLoaded: false
     property string shortcutsError: ""
-    property bool scBusy: false           
+    property bool scBusy: false           // true right after we saved, so the file is not re-read too early
     property bool scDirty: false
     readonly property var wsShortcuts: shortcuts[String(ws)] || []
 
@@ -374,7 +445,11 @@ Scope {
             visible: root.gridActive || !root.hideRevealsWallpaper
             onVisibleChanged: if (visible) dots.requestPaint()
 
-            color: root.paperColor
+            // The window itself is ALWAYS transparent. Whether a window has an alpha channel is decided when it is
+            // created and cannot be added later, so a window created with an opaque paper (black, white) stayed
+            // black wherever it should be see-through after you switched to "dots" or "clear", until something
+            // recreated it (toggling the grid did). The paper is a rectangle inside the window instead.
+            color: "transparent"
             exclusionMode: ExclusionMode.Ignore
             // Bottom, not Background: a wallpaper daemon draws on Background and could cover us ("dots" mode)
             WlrLayershell.layer: WlrLayer.Bottom
@@ -404,9 +479,14 @@ Scope {
 
             function wrap(a, b) { return ((a % b) + b) % b }
 
+            Rectangle {
+                anchors.fill: parent
+                color: root.paperColor
+            }
+
             Canvas {
                 id: dots
-                visible: root.gridActive
+                visible: root.gridActive && root.styleName !== "clear"      // "clear" = no dots, icons and snapping stay
                 // Drawn once per zoom change; panning only moves this item (cheap).
                 // The lattice is anchored at the canvas origin (ox, oy), the same point infinite.lua snaps to.
                 width: win.width + win.step

@@ -1,7 +1,6 @@
 // ~/.config/quickshell/shell/InfiniteShortcut.qml
 
 // Canvas shortcut icon
-// Position and size are in grid cells, so it pans and zooms with the dots and sits on them. 
 // Drag to move (it snaps to the grid and is saved)
 // Double-click to open
 
